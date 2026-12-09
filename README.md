@@ -340,10 +340,13 @@ exactly what `create` takes, less any rows you name with `--exclude`, and
 `create` asks before it goes ahead; a script passes `--yes`. A period that
 is no longer available is a conflict, exit code 7.
 
-`batches paid-report` says what came of the sheets that were sent: per
-sheet, how many placements it claimed and how many have been paid since,
-and the paid placements themselves, each flagged with whether the payment
-came after the claim. `--pro` narrows it to one PRO and `--sheet ID` to the
+`batches paid-report` says what came of the sheets that were sent: the
+money recovered to date, then per sheet how many placements it claimed,
+how many have been paid since and what it recovered, and the paid
+placements themselves, each flagged with whether the payment came after
+the claim. Recovered money is the net of every royalty line on a statement
+uploaded after the placement was first claimed, per currency and
+unconverted. `--pro` narrows it to one PRO and `--sheet ID` to the
 placements one sheet claimed.
 
 Downloading the sheet with `batches csv` marks the batch as sent;

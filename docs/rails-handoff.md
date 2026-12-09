@@ -19,6 +19,7 @@ was addressed on the application's `mdc` branch (commits `b871f06`,
 | 7 | `auth_token` scoping, `mark_sent=0` | `account token` says when it needs `--admin`; `batches csv --no-mark-sent` |
 | + | The version handshake (new, from [rails-to-cli-instructions.md](rails-to-cli-instructions.md)) | Sends `X-Client-API-Version`, reads `X-API-Version-Status`; `version` shows both; errors against an older server say so |
 | + | A claims paid report (API 1.6.0). It is collection-level, `broadcast_delivery_batches/paid_report`, rather than per batch, because a placement claimed on two sheets is one row; agreed, and no per-batch route is wanted | `batches paid-report [--pro X] [--sheet ID]`; `--sheet` filters the rows client-side |
+| + | The recovered royalties on the paid report (8 December 2026), which reached the view without a spec change; [section 9](#9-since-api-170-noticed-8-december-2026) asks for the spec note and bump | `batches paid-report` shows the total recovered, a RECOVERED column per sheet and per placement, and `undated` where the paying statement has no upload time yet |
 | + | The full-ingest and statement-coverage fields of 2 to 5 November 2026, and the retired CWR destinations of 20 November, which reached the API views without a spec change; [section 8](#8-since-api-160-asked-6-november-2026-answered-20-november-2026-in-api-170) asked for the rest, answered in API 1.7.0 (`f10bce0`) | `royalty-records` shows NET and CATEGORY (flow-through marked) and filters with `--category`, `--flow-through`, `--ledger-only`, `--owner-account`, `--period`; `royalty-statements list` shows the declared and loaded totals and whether they reconcile; `royalty-statements coverage [--missing]`; `royalty-statements create` without `--source` asks `detect`; `cwr destinations` and connections show a retired destination |
 
 The CLI has still **not been run against the application itself**; the
@@ -202,6 +203,31 @@ order of use to a CLI user:
   (the sniffer behind the bulk dropzone) would let `royalty-statements
   create` go without `--source` when the file says which PRO it is from.
   Only if cheap.
+
+## 9. Since API 1.7.0 (noticed 8 December 2026)
+
+`b06a3db` "Track recovered royalties from sent claims sheets" and
+`a63ab2b` "Date paid placements by statement upload, not usage date"
+changed the paid report view (`broadcast_delivery_batches/paid_report`)
+without touching `docs/openapi.yaml`, so the version test did not fire
+and the API is still 1.7.0, the third time a view has moved under the
+version. The CLI followed the jbuilder the same day: `recovered_totals`
+at the top, `recovered_amounts` and `recovered_lines_count` on each
+sheet and placement, `paid_statement_at` on each placement, and
+`paid_after_claim` now meaning the paying statement was uploaded after
+the sheet went out. Asked for:
+
+- **Say so in the spec, and bump.** Note the recovered fields in the
+  `getClaimsPaidReport` description (a sentence on what counts as
+  recovered is enough) and bump `info.version`, so that a 1.7.0 client
+  learns the report grew. A note in the spec that `paid_after_claim`
+  compares the statement's upload time, not the usage date, would spare
+  the next reader the surprise in `a63ab2b`.
+- **Serve money as the API serves money.** The recovered amounts are
+  floats (`round(2).to_f`), where every other amount in the API,
+  `net_amount` and `declared_total` among them, is a decimal string.
+  30.10 arrives as `30.1`; the CLI formats it back to the cent, but a
+  client summing JPY and GBP alike has to know. Strings would match.
 
 ## What to try first against the application
 

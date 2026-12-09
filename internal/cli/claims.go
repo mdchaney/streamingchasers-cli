@@ -211,7 +211,14 @@ placements it claimed and how many have been paid since, at all and
 after the sheet went out; then the paid placements themselves, most
 recently paid first, each with the sheets that claimed it and whether
 the payment came after the claim (no means it was already on file when
-the sheet went out).
+the sheet went out; undated means the paying statement has not been
+dated yet).
+
+RECOVERED is the money that has come in since: the net of every royalty
+line on a statement uploaded after a placement was first claimed, summed
+per currency with no conversion. A sheet is credited with the placements
+it was the first to claim, and the line above the sheets is the total to
+date.
 
 A placement claimed on two sheets is one row. --sheet narrows the rows
 to those one sheet claimed, reading every page to do it; --pro narrows
@@ -245,16 +252,24 @@ everything to one PRO.`,
 			if err != nil {
 				return err
 			}
-			sheets, _ := listOf(mustJSON(extras(page)), "sheets")
+			rest := extras(page)
+			sheets, _ := listOf(mustJSON(rest), "sheets")
+			// The total recovered is for everything, so it goes with
+			// everything, not with one sheet's rows.
+			totals, _ := rest.Value("recovered_totals").(*output.Record)
 			if sheet > 0 {
 				page.Items = onSheet(page.Items, sheet)
 				page.Paginated = false
 				sheets = withID(sheets, sheet)
+				totals = nil
 			}
 			// As JSON the report is the whole of what the server said:
-			// the sheets and the placements together.
+			// the total, the sheets and the placements together.
 			if a.globals.output == output.JSON {
 				report := output.NewRecord()
+				if totals != nil {
+					report.Set("recovered_totals", totals)
+				}
 				report.Set("sheets", json.RawMessage(mustJSONList(sheets)))
 				report.Set("paid_placements", json.RawMessage(mustJSONList(page.Items)))
 				return output.WriteJSON(a.Out, mustJSON(report))
@@ -268,6 +283,10 @@ everything to one PRO.`,
 					{Header: "CLAIMED", Key: "claimed"},
 					{Header: "PAID", Key: "paid"},
 					{Header: "PAID AFTER SEND", Key: "paid_after_send"},
+					{Header: "RECOVERED", Value: amounts("recovered_amounts")},
+				}
+				if line := recoveredToDate(totals); line != "" {
+					fmt.Fprintln(a.Out, line)
 				}
 				if err := a.renderItems(sheets, sheetColumns, "sent sheets"); err != nil {
 					return err
@@ -282,7 +301,8 @@ everything to one PRO.`,
 				{Header: "PRO", Key: "pro"},
 				{Header: "AIRED", Key: "initial_air_date"},
 				{Header: "PAID", Value: timestamp("paid_at")},
-				{Header: "AFTER CLAIM", Value: yesNo("paid_after_claim")},
+				{Header: "AFTER CLAIM", Value: paidAfterClaim},
+				{Header: "RECOVERED", Value: amounts("recovered_amounts")},
 				{Header: "SHEETS", Key: "sheet_ids"},
 			}
 			return a.renderList(page, columns, "paid placements", opts)
@@ -292,6 +312,51 @@ everything to one PRO.`,
 	cmd.Flags().Int64Var(&sheet, "sheet", 0, "only the placements this sheet claimed")
 	addListFlags(cmd, opts)
 	return cmd
+}
+
+// paidAfterClaim is yes or no, or undated while the server has not yet
+// dated the statement that paid the placement.
+func paidAfterClaim(r *output.Record) string {
+	if r.String("paid_statement_at") == "" {
+		return "undated"
+	}
+	return yesNo("paid_after_claim")(r)
+}
+
+// amounts shows a per-currency object, {"EUR": 142.75, "GBP": 30.1},
+// as "142.75 EUR, 30.10 GBP", in the server's order (largest first).
+func amounts(key string) func(*output.Record) string {
+	return func(r *output.Record) string {
+		byCurrency, ok := r.Value(key).(*output.Record)
+		if !ok {
+			return ""
+		}
+		var parts []string
+		for _, currency := range byCurrency.Keys() {
+			parts = append(parts, money(byCurrency.String(currency))+" "+currency)
+		}
+		return strings.Join(parts, ", ")
+	}
+}
+
+// money shows a number to the cent; the server serves these totals as
+// floats, so 30.1 is 30.10.
+func money(value string) string {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return value
+	}
+	return strconv.FormatFloat(f, 'f', 2, 64)
+}
+
+// recoveredToDate is the line above the sheets: the money that came in
+// after claiming, or nothing while there is none.
+func recoveredToDate(totals *output.Record) string {
+	if totals == nil || amounts("by_currency")(totals) == "" {
+		return ""
+	}
+	return fmt.Sprintf("Recovered to date: %s, on %s placements (%s lines, %s sheets).",
+		amounts("by_currency")(totals), totals.String("placements_count"), totals.String("lines_count"), totals.String("sheets_count"))
 }
 
 // onSheet keeps the paid placements that the sheet claimed.

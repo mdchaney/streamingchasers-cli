@@ -211,8 +211,13 @@ func (s *Server) Pay(companyID, rowID int64) {
 		for _, row := range rows {
 			if mustInt(row["id"]) == rowID {
 				// A moment after any sheet sent in this same second, so
-				// that the payment counts as coming after the claim.
+				// that the payment counts as coming after the claim. The
+				// statement that paid it is uploaded then too, and its
+				// one line is what the claim recovered.
 				row["paid_at"] = time.Now().Add(time.Second).Format(time.RFC3339)
+				row["paid_statement_at"] = row["paid_at"]
+				row["recovered_net"] = 12.5
+				row["recovered_currency"] = "USD"
 			}
 		}
 	}

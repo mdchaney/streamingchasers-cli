@@ -828,9 +828,12 @@ func (s *Server) batches(req *request, rest []string) {
 	}
 }
 
-// paidReport is ClaimsPaidReport: per sent sheet, what it claimed and
-// what has been paid; then the paid placements, most recently paid
-// first, each once however many sheets claimed it.
+// paidReport is ClaimsPaidReport: the money recovered to date, then per
+// sent sheet what it claimed and what has been paid; then the paid
+// placements, most recently paid first, each once however many sheets
+// claimed it. "After" compares the upload time of the paying statement
+// with the sheet's sent_at, and a line on a statement uploaded after the
+// first claim counts as recovered, credited to that first sheet.
 func (s *Server) paidReport(req *request) {
 	company := req.company
 	var pro record
@@ -876,7 +879,7 @@ func (s *Server) paidReport(req *request) {
 			claimed++
 			if row["paid_at"] != nil {
 				paid++
-				if str(row["paid_at"]) > str(batch["sent_at"]) {
+				if str(row["paid_statement_at"]) > str(batch["sent_at"]) {
 					after++
 				}
 				c := claims[mustInt(id)]
@@ -893,10 +896,45 @@ func (s *Server) paidReport(req *request) {
 		period := s.period(mustInt(batch["pro_id"]), batch["broadcast_payment_period_id"])
 		sheets = append(sheets, record{"id": batch["id"], "pro": s.pro(batch["pro_id"])["abbreviation"], "payment_period": record{"id": period["id"], "name": period["name"]},
 			"sent_at": batch["sent_at"], "claimed": claimed, "paid": paid, "paid_after_send": after,
+			"recovered_amounts": record{}, "recovered_lines_count": 0,
 			"url": fmt.Sprintf("%s/companies/%d/broadcast_delivery_batches/%v", req.base, company.ID, batch["id"])})
 	}
+	// What the claims recovered: the paying line of each placement whose
+	// statement was uploaded after the first sheet claiming it.
+	totals := record{"by_currency": record{}, "lines_count": 0, "placements_count": 0, "sheets_count": 0}
+	creditedSheets := map[string]bool{}
+	recovered := func(c *claim) (record, int) {
+		if c.row["recovered_net"] == nil || str(c.row["paid_statement_at"]) <= c.first {
+			return record{}, 0
+		}
+		return record{str(c.row["recovered_currency"]): c.row["recovered_net"]}, 1
+	}
+	addAmounts := func(into record, from record) {
+		for currency, amount := range from {
+			into[currency] = mustFloat(into[currency]) + mustFloat(amount)
+		}
+	}
+	for _, c := range claims {
+		byCurrency, lines := recovered(c)
+		if lines == 0 {
+			continue
+		}
+		addAmounts(totals["by_currency"].(record), byCurrency)
+		totals["lines_count"] = totals["lines_count"].(int) + lines
+		totals["placements_count"] = totals["placements_count"].(int) + 1
+		for _, sheet := range sheets {
+			if str(sheet["sent_at"]) == c.first {
+				addAmounts(sheet["recovered_amounts"].(record), byCurrency)
+				sheet["recovered_lines_count"] = sheet["recovered_lines_count"].(int) + lines
+				creditedSheets[str(sheet["id"])] = true
+				break
+			}
+		}
+	}
+	totals["sheets_count"] = len(creditedSheets)
 	var placements []record
 	for _, c := range claims {
+		byCurrency, lines := recovered(c)
 		i := findExternal(company.Works, str(c.row["work_external_id"]))
 		title := any(nil)
 		if i >= 0 {
@@ -909,12 +947,14 @@ func (s *Server) paidReport(req *request) {
 		placements = append(placements, record{
 			"work": record{"id": c.row["work_external_id"], "title": title}, "production": production,
 			"streamer": c.row["streamer"], "initial_air_date": c.row["air_date"], "pro": s.pro(c.proID)["abbreviation"],
-			"sheet_ids": c.sheets, "first_claimed_at": c.first, "paid_at": c.row["paid_at"], "paid_after_claim": str(c.row["paid_at"]) > c.first,
+			"sheet_ids": c.sheets, "first_claimed_at": c.first, "paid_at": c.row["paid_at"], "paid_statement_at": c.row["paid_statement_at"],
+			"paid_after_claim":  c.row["paid_statement_at"] != nil && str(c.row["paid_statement_at"]) > c.first,
+			"recovered_amounts": byCurrency, "recovered_lines_count": lines,
 		})
 	}
 	sort.SliceStable(placements, func(i, j int) bool { return str(placements[i]["paid_at"]) > str(placements[j]["paid_at"]) })
 	page, pagination := paginate(req.r, placements, 0)
-	out := record{"sheets": sheets, "paid_placements": page, "pagination": pagination}
+	out := record{"recovered_totals": totals, "sheets": sheets, "paid_placements": page, "pagination": pagination}
 	if pro != nil {
 		out["pro"] = pro["abbreviation"]
 	}

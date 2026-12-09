@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -618,6 +619,24 @@ func (s *Server) renderPublisher(req *request, p record, full bool) record {
 func mustInt(v any) int64 {
 	n, _ := toInt(v)
 	return n
+}
+
+// mustFloat reads a number stored as a float, an int or a string; nil is 0.
+func mustFloat(v any) float64 {
+	switch n := v.(type) {
+	case nil:
+		return 0
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case string:
+		f, _ := strconv.ParseFloat(n, 64)
+		return f
+	}
+	return 0
 }
 
 func (s *Server) publishers(req *request, rest []string) {

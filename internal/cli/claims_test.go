@@ -75,19 +75,29 @@ func TestClaimsLoop(t *testing.T) {
 
 	// What came of the sheet: nothing yet, then a payment.
 	r = h.ok("batches", "paid-report")
-	want(t, r.stdout, "SHEET", "CLAIMED", "PAID AFTER SEND", id, "ASCAP", "2026 Q1", "1", "0")
+	want(t, r.stdout, "SHEET", "CLAIMED", "PAID AFTER SEND", "RECOVERED", id, "ASCAP", "2026 Q1", "1", "0")
 	want(t, r.stderr, "No paid placements.")
+	unwanted(t, r.stdout, "Recovered to date")
 	h.server.Pay(2, 7001)
 	r = h.ok("batches", "paid-report", "--pro", "ascap")
-	want(t, r.stdout, "WORK", "AFTER CLAIM", "SHEETS", "W-999", "Drunken Daisy", "Big Movie", "Netflix", "yes", id)
+	want(t, r.stdout, "Recovered to date: 12.50 USD, on 1 placements (1 lines, 1 sheets).", "WORK", "AFTER CLAIM", "RECOVERED", "SHEETS", "W-999", "Drunken Daisy", "Big Movie", "Netflix", "yes", "12.50 USD", id)
 	if req := h.lastRequest("GET", "/api/v1/companies/2/broadcast_delivery_batches/paid_report"); !strings.Contains(req.Query, "pro_id=ASCAP") {
 		t.Errorf("query = %q", req.Query)
 	}
-	want(t, h.ok("batches", "paid-report", "--sheet", id).stdout, "W-999")
+	r = h.ok("batches", "paid-report", "--sheet", id)
+	want(t, r.stdout, "W-999", "12.50 USD")
+	unwanted(t, r.stdout, "Recovered to date") // the total is for every sheet
 	want(t, h.ok("batches", "paid-report", "--sheet", "999").stderr, "No sent sheets.", "No paid placements.")
 	report := decode[map[string]any](t, h.ok("batches", "paid-report", "-o", "json"))
 	if len(report["sheets"].([]any)) != 1 || len(report["paid_placements"].([]any)) != 1 {
 		t.Errorf("json output should hold the sheets and the placements, got %v", report)
+	}
+	if totals, _ := report["recovered_totals"].(map[string]any); totals == nil || totals["by_currency"].(map[string]any)["USD"] != 12.5 {
+		t.Errorf("json output should hold the recovered totals, got %v", report["recovered_totals"])
+	}
+	placement := report["paid_placements"].([]any)[0].(map[string]any)
+	if placement["paid_statement_at"] == nil || placement["recovered_lines_count"] != 1.0 {
+		t.Errorf("placement = %v", placement)
 	}
 	if n := len(lines(h.ok("batches", "paid-report", "-o", "jsonl").stdout)); n != 1 {
 		t.Errorf("jsonl: %d lines", n)
